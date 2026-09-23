@@ -1,0 +1,46 @@
+#######################################
+# Syntax Coloring Map For IoTMQTT
+#######################################
+
+#######################################
+# Datatypes (KEYWORD1)
+#######################################
+
+IoTMQTT	KEYWORD1
+ControlCallback	KEYWORD1
+ConfigCallback	KEYWORD1
+
+#######################################
+# Methods and Functions (KEYWORD2)
+#######################################
+
+begin	KEYWORD2
+connectWiFi	KEYWORD2
+run	KEYWORD2
+
+setTelemetry	KEYWORD2
+updateTelemetry	KEYWORD2
+updateTelemetryField	KEYWORD2
+
+setControl	KEYWORD2
+getControl	KEYWORD2
+getControlBool	KEYWORD2
+updateControl	KEYWORD2
+updateControlField	KEYWORD2
+onControlUpdate	KEYWORD2
+
+setConfig	KEYWORD2
+getConfig	KEYWORD2
+getConfigBool	KEYWORD2
+getConfigString	KEYWORD2
+updateConfig	KEYWORD2
+updateConfigField	KEYWORD2
+onConfigUpdate	KEYWORD2
+
+isConnected	KEYWORD2
+getToken	KEYWORD2
+setDebug	KEYWORD2
+
+#######################################
+# Constants (LITERAL1)
+#######################################

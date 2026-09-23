@@ -1,0 +1,15 @@
+# PlatformIO build artifacts
+.pio/
+.vscode/
+*.bin
+*.elf
+*.hex
+
+# Local secrets
+secrets.h
+*.local.h
+
+# OS artifacts
+Thumbs.db
+Desktop.ini
+.DS_Store
