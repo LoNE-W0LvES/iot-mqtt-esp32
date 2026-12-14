@@ -1,114 +1,102 @@
 /**
- * WiFiManager - Non-blocking WiFi and MQTT Connection Manager
+ * WiFiManager: non-blocking WiFi + MQTT connection manager
  *
- * Handles automatic WiFi and MQTT connection/reconnection
- * Call update() in loop() for automatic connection management
+ * Call update() in loop(). Reconnects WiFi on its own, starts NTP through an
+ * IoTSyncManager when WiFi comes up, hands the device credentials to IoTMQTT
+ * (whose run() does the actual MQTT connect) and reports connection changes.
  */
 
-#ifndef WIFI_MANAGER_H
-#define WIFI_MANAGER_H
+#ifndef IOT_WIFI_MANAGER_H
+#define IOT_WIFI_MANAGER_H
 
 #include <Arduino.h>
 #include <WiFi.h>
+#include <functional>
 #include "IoTMQTT.h"
 
-// Connection states
+class IoTSyncManager;
+
 enum WiFiManagerState {
-    WIFI_STATE_IDLE,
-    WIFI_STATE_CONNECTING,
-    WIFI_STATE_CONNECTED,
-    WIFI_STATE_DISCONNECTED,
-    WIFI_STATE_FAILED
+  WIFI_STATE_IDLE,
+  WIFI_STATE_CONNECTING,
+  WIFI_STATE_CONNECTED,
+  WIFI_STATE_DISCONNECTED,
+  WIFI_STATE_FAILED
 };
 
 enum MQTTManagerState {
-    MQTT_STATE_IDLE,
-    MQTT_STATE_AUTHENTICATING,
-    MQTT_STATE_CONNECTING,
-    MQTT_STATE_CONNECTED,
-    MQTT_STATE_DISCONNECTED,
-    MQTT_STATE_FAILED
+  MQTT_STATE_IDLE,
+  MQTT_STATE_AUTHENTICATING,
+  MQTT_STATE_CONNECTING,
+  MQTT_STATE_CONNECTED,
+  MQTT_STATE_DISCONNECTED,
+  MQTT_STATE_FAILED
 };
 
-// Configuration
-#define WIFI_CONNECT_TIMEOUT      15000   // 15 seconds
-#define WIFI_RECONNECT_INTERVAL   5000    // 5 seconds
-#define MQTT_RECONNECT_INTERVAL   5000    // 5 seconds
+#ifndef WIFI_CONNECT_TIMEOUT
+#define WIFI_CONNECT_TIMEOUT 15000     // ms
+#endif
+#ifndef WIFI_RECONNECT_INTERVAL
+#define WIFI_RECONNECT_INTERVAL 5000   // ms
+#endif
 
 class WiFiManager {
 public:
-    WiFiManager(IoTMQTT& mqtt);
+  typedef std::function<void()> EventCallback;
 
-    // Initialize WiFi manager
-    void begin(const char* ssid, const char* password);
+  explicit WiFiManager(IoTMQTT& mqtt);
 
-    // Set device credentials for MQTT
-    void setDeviceCredentials(const char* deviceId, const char* hardwareId,
-                             const char* username, const char* password);
+  /** Start connecting (non-blocking) */
+  void begin(const char* ssid, const char* password);
 
-    // Main update function - call this in loop()
-    void update();
+  /** Credentials for the server login and MQTT */
+  void setDeviceCredentials(const char* deviceId, const char* hardwareId,
+                            const char* username, const char* password);
 
-    // Connection status
-    bool isWiFiConnected() const { return _wifiState == WIFI_STATE_CONNECTED; }
-    bool isMQTTConnected() const { return _mqttState == MQTT_STATE_CONNECTED; }
+  /** Start NTP through this sync manager whenever WiFi connects */
+  void setSyncManager(IoTSyncManager* syncManager) { _sync = syncManager; }
 
-    // Get IP address
-    String getIPAddress() const;
+  /** Call every loop() */
+  void update();
 
-    // Get RSSI
-    int getRSSI() const;
+  bool isWiFiConnected() const { return _wifiState == WIFI_STATE_CONNECTED; }
+  bool isMQTTConnected() const { return _mqttState == MQTT_STATE_CONNECTED; }
+  WiFiManagerState getWiFiState() const { return _wifiState; }
+  MQTTManagerState getMQTTState() const { return _mqttState; }
 
-    // Get connection status strings
-    String getWiFiStatus() const;
-    String getMQTTStatus() const;
+  String getIPAddress() const;
+  int getRSSI() const;
+  String getWiFiStatus() const;
+  String getMQTTStatus() const;
 
-    // Force reconnect
-    void reconnectWiFi();
-    void reconnectMQTT();
+  void reconnectWiFi();
 
-    // Callbacks for connection events
-    void onWiFiConnected(void (*callback)());
-    void onWiFiDisconnected(void (*callback)());
-    void onMQTTConnected(void (*callback)());
-    void onMQTTDisconnected(void (*callback)());
+  void onWiFiConnected(EventCallback cb) { _onWiFiConnected = cb; }
+  void onWiFiDisconnected(EventCallback cb) { _onWiFiDisconnected = cb; }
+  void onMQTTConnected(EventCallback cb) { _onMQTTConnected = cb; }
+  void onMQTTDisconnected(EventCallback cb) { _onMQTTDisconnected = cb; }
 
 private:
-    IoTMQTT& _mqtt;
+  IoTMQTT& _mqtt;
+  IoTSyncManager* _sync;
 
-    // WiFi credentials
-    char _ssid[64];
-    char _password[64];
+  char _ssid[64];
+  char _password[64];
+  bool _hasCredentials;
 
-    // MQTT credentials
-    char _deviceId[128];
-    char _hardwareId[64];
-    char _username[64];
-    char _mqttPassword[64];
+  WiFiManagerState _wifiState;
+  MQTTManagerState _mqttState;
+  unsigned long _wifiConnectStart;
+  unsigned long _lastWiFiAttempt;
 
-    // State tracking
-    WiFiManagerState _wifiState;
-    MQTTManagerState _mqttState;
+  EventCallback _onWiFiConnected;
+  EventCallback _onWiFiDisconnected;
+  EventCallback _onMQTTConnected;
+  EventCallback _onMQTTDisconnected;
 
-    // Timing
-    unsigned long _wifiConnectStartTime;
-    unsigned long _lastWiFiReconnectAttempt;
-    unsigned long _lastMQTTReconnectAttempt;
-
-    // Callbacks
-    void (*_onWiFiConnected)();
-    void (*_onWiFiDisconnected)();
-    void (*_onMQTTConnected)();
-    void (*_onMQTTDisconnected)();
-
-    // Internal methods
-    void updateWiFi();
-    void updateMQTT();
-
-    void startWiFiConnection();
-    void startMQTTConnection();
-
-    bool isWiFiTimeout() const;
+  void updateWiFi();
+  void updateMQTT();
+  void startWiFiConnection();
 };
 
-#endif // WIFI_MANAGER_H
+#endif  // IOT_WIFI_MANAGER_H

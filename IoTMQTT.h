@@ -4,46 +4,89 @@
  * Universal MQTT library for ESP32 IoT devices
  * Similar to Blynk - simple API for device communication
  *
- * Author: Your Name
- * Version: 2.0.0
+ * Version: 3.3.0
  */
 
 #ifndef IOT_MQTT_H
 #define IOT_MQTT_H
 
+#include <Arduino.h>
 #include <WiFi.h>
 #include <PubSubClient.h>
+
+// Timestamps are Unix milliseconds and need 64-bit integers in JSON
+#ifndef ARDUINOJSON_USE_LONG_LONG
+#define ARDUINOJSON_USE_LONG_LONG 1
+#endif
 #include <ArduinoJson.h>
+
+// ArduinoJson v6/v7: a dynamic document
+#ifndef IOT_JSON_DOC
+#if ARDUINOJSON_VERSION_MAJOR >= 7
+#define IOT_JSON_DOC(name) JsonDocument name
+#else
+#define IOT_JSON_DOC(name) DynamicJsonDocument name(IOT_JSON_CAPACITY)
+#endif
+#endif
 #include <HTTPClient.h>
+#if defined(ESP32)
+#include <WiFiClientSecure.h>
+#define IOT_HAS_TLS 1
+#else
+#define IOT_HAS_TLS 0
+#endif
+#include "IoTCerts.h"
+#include <time.h>
+#include <functional>
 
-// Maximum field name length
-#define MAX_FIELD_NAME 32
-#define MAX_FIELDS 20
+#define IOT_MQTT_VERSION "3.3.0"
 
-// Field data structure
-struct FieldData {
-  char name[MAX_FIELD_NAME];
-  float numberValue;
-  bool boolValue;
-  char stringValue[64];
-  bool isNumber;
-  bool isBool;
-  bool isString;
-  unsigned long lastModified;
-  bool isDirty;  // Needs to be sent
-};
+// Project channels (onChannel): IoTHandler uses one per section plus sys/set
+#ifndef IOT_MAX_CHANNELS
+#define IOT_MAX_CHANNELS 12
+#endif
+
+// MQTT packet buffer: a full section is far larger than PubSubClient's
+// 256-byte default
+#ifndef IOT_MQTT_BUFFER_SIZE
+#define IOT_MQTT_BUFFER_SIZE 4096
+#endif
+
+// Forecast slots kept in RAM (288 = 24 h of 5-minute slots, about 1.2 KB)
+#ifndef IOT_FORECAST_MAX_SLOTS
+#define IOT_FORECAST_MAX_SLOTS 288
+#endif
+
+// JSON capacity for parsing a forecast (only used with ArduinoJson v6)
+#ifndef IOT_FORECAST_JSON_CAPACITY
+#define IOT_FORECAST_JSON_CAPACITY 12288
+#endif
+
+// Flash (beginFromStorage). ESP32: Preferences (NVS).
+#if defined(ESP32)
+#define IOT_HAS_STORAGE 1
+#else
+#define IOT_HAS_STORAGE 0
+#endif
+
+// JSON document capacity (only used with ArduinoJson v6)
+#ifndef IOT_JSON_CAPACITY
+#define IOT_JSON_CAPACITY 2048
+#endif
 
 // Callback types
-typedef void (*ControlCallback)(const char* field, JsonVariant value);
-typedef void (*ConfigCallback)(const char* field, JsonVariant value);
+typedef void (*ForecastCallback)();
+// A whole channel message as received (used by IoTHandler)
+typedef std::function<void(const String& json)> DocumentCallback;
 
 class IoTMQTT {
 public:
   /**
    * Constructor
-   * @param server Server URL (e.g., "http://103.136.236.16")
-   * @param mqttBroker MQTT broker IP (e.g., "103.136.236.16")
-   * @param mqttPort MQTT broker port (default: 1883)
+   * @param server Server URL, e.g. "https://iot-hub.mooo.com" (https:// = TLS)
+   * @param mqttBroker MQTT broker host name, e.g. "iot-hub.mooo.com" (TLS needs
+   *                   the name on the certificate, not an IP address)
+   * @param mqttPort MQTT broker port: 8883 = MQTT over TLS, 1883 = plain
    */
   IoTMQTT(const char* server, const char* mqttBroker, int mqttPort = 1883);
 
@@ -58,9 +101,54 @@ public:
              const char* username, const char* password);
 
   /**
-   * Connect to WiFi
-   * @param ssid WiFi SSID
-   * @param password WiFi password
+   * Initialize with a per-device key (POST /api/device-auth/key).
+   * @param deviceKey  Device key from the dashboard ("dk_...")
+   * @param hardwareId Hardware ID the key was first used with (see chipHardwareId())
+   * @param deviceId   Optional; the server's reply fills it in either way
+   */
+  void beginWithKey(const char* deviceKey, const char* hardwareId, const char* deviceId = "");
+
+  /**
+   * Initialize from what the website's starter firmware saved in flash
+   * (NVS namespace "iot_device"): dev_key, hw_id, dev_id, srv_url, mqtt_host,
+   * mqtt_port. Without mqtt_port: 8883 (TLS) for an https:// server, else 1883.
+   * Server and broker from flash replace the ones given to the constructor.
+   * @return true if a device key was found (key login is used), false if
+   *         not (nothing changed; call begin() with email/password instead)
+   */
+  bool beginFromStorage(const char* namespaceName = "iot_device");
+
+  /** Change server URL and MQTT broker (port <= 0 keeps the current port) */
+  void setServer(const char* server, const char* mqttBroker, int mqttPort = 0);
+
+  /** MQTT over TLS port. Using it turns TLS on for MQTT. */
+  static const int MQTT_TLS_PORT = 8883;
+
+  /**
+   * Root certificates (PEM, one or more) trusted for https:// and MQTT over TLS.
+   * Default: IOT_ROOT_CA from IoTCerts.h (Let's Encrypt ISRG Root X1 + X2).
+   * The pointer must stay valid (use a static/global string).
+   */
+  void setCACert(const char* pem);
+
+  /**
+   * Start an HTTP request on the right client: https:// URLs go over TLS and
+   * the server certificate is checked against the root certificates.
+   * Use instead of http.begin(url); call http.end() as usual.
+   */
+  bool httpBegin(HTTPClient& http, const String& url);
+
+  /** True when MQTT runs over TLS (port MQTT_TLS_PORT) */
+  bool mqttUsesTls() const { return _mqttTls; }
+
+  /** True when logging in with a device key instead of email/password */
+  bool usesDeviceKey() const { return _deviceKey[0] != '\0'; }
+
+  /** This chip's hardware ID as the starter firmware writes it: "esp-%04X%08X" of the eFuse MAC */
+  static String chipHardwareId();
+
+  /**
+   * Connect to WiFi (blocks up to ~10s) and start NTP time sync
    */
   bool connectWiFi(const char* ssid, const char* password);
 
@@ -69,201 +157,130 @@ public:
    */
   void run();
 
-  // ========== TELEMETRY FUNCTIONS ==========
+  // ========== CHANNELS ==========
 
   /**
-   * Set telemetry value (number)
-   * @param field Field name (e.g., "waterLevel")
-   * @param value Numeric value
+   * Project channel: subscribe to devices/<deviceId>/<channel> on every
+   * connect and get each message as raw JSON (retained ones arrive right after
+   * connecting). Up to IOT_MAX_CHANNELS. The channel may have a sub-level
+   * ("settings/set"). Publish with publish(channel, doc). Call before the
+   * first connect. IoTHandler registers its sections here.
    */
-  void setTelemetry(const char* field, float value);
+  bool onChannel(const char* channel, DocumentCallback callback);
 
   /**
-   * Set telemetry value (boolean)
-   * @param field Field name (e.g., "pumpStatus")
-   * @param value Boolean value
+   * Name something this firmware can do. Sent as
+   * "features": [...] in the retained "online" status message, so the server
+   * can adapt. Call before the first connect.
    */
-  void setTelemetry(const char* field, bool value);
+  void addFeature(const char* name);
 
   /**
-   * Send all telemetry data to server
-   * @return true if successful
+   * Publish a JSON document to devices/<deviceId>/<channel>
+   * @param channel e.g. a section key
    */
-  bool updateTelemetry();
+  bool publish(const char* channel, JsonDocument& doc, bool retained = true);
+
+  // ========== FORECAST (from ML inference scripts) ==========
+  //
+  // The server sends a forecast to devices/<deviceId>/forecast: predicted use for
+  // each slot (e.g. 144 slots of 10 minutes = the next 24 hours), plus how much
+  // the pump refills per slot. It is kept in RAM only (no flash writes) and
+  // replaced by every new forecast. The message is retained on the broker, so
+  // after a reboot the latest one arrives again on connect.
+  // While offline the device keeps using the last forecast until it runs out.
+
+  /** True when a forecast covers the current time (needs NTP time) */
+  bool hasForecast();
+
+  /** Predicted use between fromEpoch (Unix seconds) and fromEpoch + seconds */
+  float forecastUse(uint32_t fromEpoch, uint32_t seconds);
+
+  /** Predicted use over the next `minutes` from now (0 without a forecast) */
+  float forecastUseNext(uint16_t minutes);
+
+  /** Pump refill per slot learned by training, or NAN if the forecast has none */
+  float forecastFill();
+
+  uint32_t forecastStart();       // Unix seconds of slot 0
+  uint16_t forecastStep();        // seconds per slot
+  uint16_t forecastSlots();       // number of slots
+  uint32_t forecastGenerated();   // when the server made it (Unix seconds)
+  uint32_t forecastEnd();         // Unix seconds when it runs out
 
   /**
-   * Send single telemetry field to server
-   * @param field Field name
-   * @param value Numeric value
-   * @return true if successful
+   * The lower threshold raised for predicted demand.
+   *
+   * Your lowerThreshold is the hard minimum (keep it in flash). Before a rush
+   * this returns a higher level: the lowest level from which the tank can start
+   * filling one slot from now and still stay above lowerThreshold + margin for
+   * the next horizonMinutes, given the forecast use and the pump's fill rate.
+   * The result is capped at maxThreshold (your middle threshold).
+   *
+   * Returns lowerThreshold itself when there is no forecast (none received, or
+   * it ran out) or when no rush is coming, so the normal rules take over.
+   * Start the pump when level <= the returned value.
    */
-  bool updateTelemetryField(const char* field, float value);
+  float forecastLowerThreshold(float lowerThreshold, float maxThreshold,
+                               uint16_t horizonMinutes = 180, float margin = 2.0f);
 
   /**
-   * Send single telemetry field to server (boolean)
-   * @param field Field name
-   * @param value Boolean value
-   * @return true if successful
+   * Start the pump early because of predicted demand?
+   * Same as: level > lowerThreshold && level <= forecastLowerThreshold(...)
    */
-  bool updateTelemetryField(const char* field, bool value);
+  bool shouldStartPumpEarly(float level, float lowerThreshold, float middleThreshold,
+                            uint16_t horizonMinutes = 180, float margin = 2.0f);
 
-  // ========== CONTROL FUNCTIONS ==========
-
-  /**
-   * Set control value (number)
-   * @param field Field name (e.g., "valvePosition")
-   * @param value Numeric value
-   */
-  void setControl(const char* field, float value);
-
-  /**
-   * Set control value (boolean)
-   * @param field Field name (e.g., "pumpSwitch")
-   * @param value Boolean value
-   */
-  void setControl(const char* field, bool value);
-
-  /**
-   * Get control value (number)
-   * @param field Field name
-   * @return Current value
-   */
-  float getControl(const char* field);
-
-  /**
-   * Get control value (boolean)
-   * @param field Field name
-   * @return Current value
-   */
-  bool getControlBool(const char* field);
-
-  /**
-   * Send all control data to server
-   * @return true if successful
-   */
-  bool updateControl();
-
-  /**
-   * Send single control field to server
-   * @param field Field name
-   * @param value Numeric value
-   * @return true if successful
-   */
-  bool updateControlField(const char* field, float value);
-
-  /**
-   * Send single control field to server (boolean)
-   * @param field Field name
-   * @param value Boolean value
-   * @return true if successful
-   */
-  bool updateControlField(const char* field, bool value);
-
-  /**
-   * Set callback for control updates from server
-   * @param callback Function to call when control update received
-   */
-  void onControlUpdate(ControlCallback callback);
-
-  // ========== CONFIG FUNCTIONS ==========
-
-  /**
-   * Set config value (number)
-   * @param field Field name (e.g., "tankHeight")
-   * @param value Numeric value
-   */
-  void setConfig(const char* field, float value);
-
-  /**
-   * Set config value (boolean)
-   * @param field Field name (e.g., "force_update")
-   * @param value Boolean value
-   */
-  void setConfig(const char* field, bool value);
-
-  /**
-   * Set config value (string)
-   * @param field Field name (e.g., "tankShape")
-   * @param value String value
-   */
-  void setConfig(const char* field, const char* value);
-
-  /**
-   * Get config value (number)
-   * @param field Field name
-   * @return Current value
-   */
-  float getConfig(const char* field);
-
-  /**
-   * Get config value (boolean)
-   * @param field Field name
-   * @return Current value
-   */
-  bool getConfigBool(const char* field);
-
-  /**
-   * Get config value (string)
-   * @param field Field name
-   * @return Current value
-   */
-  const char* getConfigString(const char* field);
-
-  /**
-   * Send all config data to server
-   * @return true if successful
-   */
-  bool updateConfig();
-
-  /**
-   * Send single config field to server
-   * @param field Field name
-   * @param value Numeric value
-   * @return true if successful
-   */
-  bool updateConfigField(const char* field, float value);
-
-  /**
-   * Send single config field to server (boolean)
-   * @param field Field name
-   * @param value Boolean value
-   * @return true if successful
-   */
-  bool updateConfigField(const char* field, bool value);
-
-  /**
-   * Send single config field to server (string)
-   * @param field Field name
-   * @param value String value
-   * @return true if successful
-   */
-  bool updateConfigField(const char* field, const char* value);
-
-  /**
-   * Set callback for config updates from server
-   * @param callback Function to call when config update received
-   */
-  void onConfigUpdate(ConfigCallback callback);
+  /** Called whenever a new forecast arrives */
+  void onForecastUpdate(ForecastCallback callback);
 
   // ========== UTILITY FUNCTIONS ==========
 
-  /**
-   * Check if connected to MQTT broker
-   * @return true if connected
-   */
   bool isConnected();
-
-  /**
-   * Get JWT token (for debugging)
-   * @return JWT token string
-   */
   const char* getToken();
+  const char* getServerUrl() const { return _server; }
+  const char* getDeviceId() const { return _deviceId; }
 
   /**
-   * Enable/disable debug output
-   * @param enable true to enable
+   * Firmware version reported in the retained status message (the dashboard
+   * shows it and the update check compares against it). Defaults to the
+   * FIRMWARE_VERSION build flag, which the website sets when it compiles.
    */
+  void setFirmwareVersion(const char* version);
+  const char* getFirmwareVersion() const { return _firmwareVersion; }
+
+  /** Project schema hash (IOT_SCHEMA_HASH), sent as "schema" in the status message */
+  void setSchemaHash(const char* hash);
+  const char* getSchemaHash() const { return _schemaHash; }
+
+  /** Section message format the device speaks, sent as "proto" in the status
+   *  message (IoTHandler sets 2 = compact). 0 = not sent (v1). */
+  void setWireProtocol(uint8_t proto) { _proto = proto; }
+  uint8_t getWireProtocol() const { return _proto; }
+
+  /** True once after the server pinged devices/<id>/ota ("new firmware, check now") */
+  bool takeUpdateRequest() {
+    bool r = _otaRequested;
+    _otaRequested = false;
+    return r;
+  }
   void setDebug(bool enable);
+
+  /** Current Unix time in milliseconds, or 0 if NTP has not synced yet */
+  uint64_t getTimestamp();
+
+  /** True once NTP time is available */
+  bool isTimeSynced();
+
+  /** Send the retained "online" status again (done on every connect) */
+  bool publishStatus();
+
+  /** Send a claim made over the local network (done on every connect until the
+   *  server confirms it). Not retained: it holds the person's email. */
+  bool publishClaim();
+
+  /** Force a fresh login on the next run() (e.g., after credentials change) */
+  void reauthenticate();
 
 private:
   // Server and MQTT configuration
@@ -276,33 +293,50 @@ private:
   char _hardwareId[64];
   char _username[64];
   char _password[64];
+  char _deviceKey[64];  // "dk_..." when using key login, else empty
+
+  void initClient();
+  bool authenticateWithKey();
 
   // JWT token
-  char _jwtToken[512];
+  char _jwtToken[768];
   bool _authenticated;
 
   // WiFi and MQTT clients
   WiFiClient _wifiClient;
   PubSubClient _mqttClient;
-
-  // Field storage
-  FieldData _telemetryFields[MAX_FIELDS];
-  int _telemetryCount;
-
-  FieldData _controlFields[MAX_FIELDS];
-  int _controlCount;
-
-  FieldData _configFields[MAX_FIELDS];
-  int _configCount;
+#if IOT_HAS_TLS
+  WiFiClientSecure _mqttTlsClient;  // MQTT on port 8883
+  WiFiClientSecure _httpsClient;    // https:// requests (one at a time)
+#endif
+  const char* _caCert;
+  bool _mqttTls;
 
   // Callbacks
-  ControlCallback _controlCallback;
-  ConfigCallback _configCallback;
+  String _channelNames[IOT_MAX_CHANNELS];
+  DocumentCallback _channelCallbacks[IOT_MAX_CHANNELS];
+  uint8_t _channelCount = 0;
+  String _features;  // comma-separated
+  ForecastCallback _forecastCallback;
+
+  char _firmwareVersion[24];
+  char _schemaHash[12];
+  uint8_t _proto = 0;
+  char _storageNs[16] = "iot_device";  // NVS namespace (beginFromStorage)
+  volatile bool _otaRequested;
+
+  // Forecast (RAM only)
+  float _fcUse[IOT_FORECAST_MAX_SLOTS];
+  uint32_t _fcStart;
+  uint16_t _fcStep;
+  uint16_t _fcCount;
+  float _fcFill;
+  uint32_t _fcGenerated;
 
   // Timing
   unsigned long _lastReconnect;
-  unsigned long _lastTelemetry;
-  int _telemetryInterval;
+  unsigned long _retryDelay;
+  bool _ntpStarted;
 
   // Debug
   bool _debug;
@@ -311,18 +345,14 @@ private:
   bool authenticate();
   bool connectMQTT();
   void subscribeMQTT();
+  void startTimeSync();
   void mqttCallback(char* topic, byte* payload, unsigned int length);
   static void staticMqttCallback(char* topic, byte* payload, unsigned int length);
 
-  void handleControlUpdate(JsonDocument& doc);
-  void handleConfigUpdate(JsonDocument& doc);
+  void handleForecast(const byte* payload, unsigned int length);
+  bool publishJson(const String& topic, JsonDocument& doc, bool retained);
 
-  FieldData* findOrCreateField(FieldData* fields, int& count, const char* name);
-  FieldData* findField(FieldData* fields, int count, const char* name);
-
-  bool publishTelemetry(bool allFields);
-  bool publishControl(bool allFields);
-  bool publishConfig(bool allFields);
+  static void copyString(char* dest, const char* src, size_t size);
 
   void printDebug(const char* message);
   void printDebugf(const char* format, ...);

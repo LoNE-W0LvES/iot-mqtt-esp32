@@ -7,8 +7,6 @@
 #######################################
 
 IoTMQTT	KEYWORD1
-ControlCallback	KEYWORD1
-ConfigCallback	KEYWORD1
 
 #######################################
 # Methods and Functions (KEYWORD2)
@@ -18,24 +16,8 @@ begin	KEYWORD2
 connectWiFi	KEYWORD2
 run	KEYWORD2
 
-setTelemetry	KEYWORD2
-updateTelemetry	KEYWORD2
-updateTelemetryField	KEYWORD2
 
-setControl	KEYWORD2
-getControl	KEYWORD2
-getControlBool	KEYWORD2
-updateControl	KEYWORD2
-updateControlField	KEYWORD2
-onControlUpdate	KEYWORD2
 
-setConfig	KEYWORD2
-getConfig	KEYWORD2
-getConfigBool	KEYWORD2
-getConfigString	KEYWORD2
-updateConfig	KEYWORD2
-updateConfigField	KEYWORD2
-onConfigUpdate	KEYWORD2
 
 isConnected	KEYWORD2
 getToken	KEYWORD2
@@ -44,3 +26,76 @@ setDebug	KEYWORD2
 #######################################
 # Constants (LITERAL1)
 #######################################
+
+# Forecast (2.2.0)
+ForecastCallback	KEYWORD1
+hasForecast	KEYWORD2
+forecastUse	KEYWORD2
+forecastUseNext	KEYWORD2
+forecastFill	KEYWORD2
+forecastStart	KEYWORD2
+forecastStep	KEYWORD2
+forecastSlots	KEYWORD2
+forecastGenerated	KEYWORD2
+forecastEnd	KEYWORD2
+shouldStartPumpEarly	KEYWORD2
+forecastLowerThreshold	KEYWORD2
+onForecastUpdate	KEYWORD2
+IoTHandler	KEYWORD1
+IoTStorage	KEYWORD1
+IoTSyncManager	KEYWORD1
+IoTWebServer	KEYWORD1
+IoTOTA	KEYWORD1
+WiFiManager	KEYWORD1
+checkNow	KEYWORD2
+onBeforeUpdate	KEYWORD2
+setFirmwareVersion	KEYWORD2
+getFirmwareVersion	KEYWORD2
+IoTLocalAuth	KEYWORD1
+localAuth	KEYWORD2
+reloadLocalAuth	KEYWORD2
+openPairingWindow	KEYWORD2
+pairingOpen	KEYWORD2
+apPassword	KEYWORD2
+checkToken	KEYWORD2
+setDeviceName	KEYWORD2
+setOnlineCheck	KEYWORD2
+
+# Sections (3.0.0)
+IoTSchedule	KEYWORD1
+IoTChoice	KEYWORD1
+IoTNamedSchedule	KEYWORD1
+IoTScheduleList	KEYWORD1
+onChange	KEYWORD2
+onUtcOffsetChange	KEYWORD2
+enableBacklog	KEYWORD2
+lastModified	KEYWORD2
+localSeconds	KEYWORD2
+utcOffsetMin	KEYWORD2
+clockValid	KEYWORD2
+clearSaved	KEYWORD2
+resolution	KEYWORD2
+setWireProtocol	KEYWORD2
+publishStatus	KEYWORD2
+publishClaim	KEYWORD2
+localRev	KEYWORD2
+setSchemaHash	KEYWORD2
+onChannel	KEYWORD2
+addFeature	KEYWORD2
+addRoute	KEYWORD2
+addPathRoute	KEYWORD2
+due	KEYWORD2
+running	KEYWORD2
+IOT_NUMBER	LITERAL1
+IOT_BOOL	LITERAL1
+IOT_TEXT	LITERAL1
+IOT_CHOICE	LITERAL1
+IOT_TIME	LITERAL1
+IOT_DURATION	LITERAL1
+IOT_SCHEDULE	LITERAL1
+IOT_SCHEDULE_OFF	LITERAL1
+IOT_SCHEDULE_LIST	LITERAL1
+IOT_SCHEDULE_LIST_EMPTY	LITERAL1
+IOT_DEVICE	LITERAL1
+IOT_BOTH	LITERAL1
+IOT_NOLIM	LITERAL1
